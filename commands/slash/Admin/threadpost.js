@@ -8,37 +8,36 @@ module.exports = {
     category: 'Admin',
     data: new SlashCommandBuilder()
         .setName('forumpost')
-        .setDescription('📌 在論壇頻道或討論串建立新的貼文（支援無討論串時依自訂名稱自動建立）')
+        .setDescription('📌 建立論壇討論串，或在文字頻道自動生成自訂名稱的討論串')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageThreads)
         .setDMPermission(false)
-        .addChannelOption(opt =>
-            opt.setName('channel')
-                .setDescription('目標論壇頻道或文字頻道')
-                .addChannelTypes(ChannelType.GuildForum, ChannelType.GuildText)
-                .setRequired(true)
-        )
         .addStringOption(opt =>
             opt.setName('title')
-                .setDescription('貼文／討論串標題（最多 100 字）')
+                .setDescription('討論串名稱（最多 100 字）')
                 .setMaxLength(100)
                 .setRequired(true)
         )
-        .addStringOption(opt =>
-            opt.setName('thread_name')
-                .setDescription('自訂討論串名稱（若無對應討論串時將以此名稱自動建立）')
-                .setMaxLength(100)
+        .addChannelOption(opt =>
+            opt.setName('channel')
+                .setDescription('目標論壇頻道或文字頻道（預設為目前所在頻道）')
+                .addChannelTypes(
+                    ChannelType.GuildForum,
+                    ChannelType.GuildText,
+                    ChannelType.PublicThread,
+                    ChannelType.PrivateThread
+                )
         )
         .addAttachmentOption(opt =>
             opt.setName('image')
-                .setDescription('附帶的圖片檔案（可選）')
+                .setDescription('討論串首則訊息附帶的圖片')
         )
         .addStringOption(opt =>
             opt.setName('content')
-                .setDescription('貼文文字內容（可留空，支援 \\n 換行）')
+                .setDescription('討論串首則訊息文字內容（可留空，支援 \\n 換行）')
         )
         .addStringOption(opt =>
             opt.setName('tag')
-                .setDescription('論壇標籤名稱（僅論壇頻道適用，需與頻道標籤名稱一致）')
+                .setDescription('論壇標籤名稱（僅限論壇頻道，需與標籤名稱完全一致）')
         ),
 
     async execute(interaction) {
@@ -51,25 +50,26 @@ module.exports = {
                 return await interaction.editReply({ content: '請在 Discord 伺服器內使用此指令喵。' });
             }
 
-            const targetChannel = interaction.options.getChannel('channel', true);
             const title = interaction.options.getString('title', true).trim();
-            const customThreadName = (interaction.options.getString('thread_name') || '').trim();
+            const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
             const rawContent = interaction.options.getString('content') || '';
             const content = rawContent.replace(/\\n/g, '\n').trim();
             const attachment = interaction.options.getAttachment('image');
             const tagName = (interaction.options.getString('tag') || '').trim();
 
-            const finalBody = content || (targetChannel.type === ChannelType.GuildForum ? '' : `**${title}**`);
+            if (!targetChannel) {
+                return await interaction.editReply({ content: '❌ 找不到目標頻道喵！' });
+            }
 
-            if (!finalBody && !attachment) {
+            if (!content && !attachment) {
                 return await interaction.editReply({
-                    content: '⚠️ 貼文內容不能完全空白，請至少提供圖片（image）或文字內容（content）喵！'
+                    content: '⚠️ 討論串的首則訊息不能完全空白，請至少提供圖片（image）或文字內容（content）喵！'
                 });
             }
 
             const files = attachment ? [attachment] : [];
 
-            // 1. 論壇頻道：直接建立新討論串（優先使用自訂 thread_name，否則用 title）
+            // 情況 1：目標是論壇頻道（Forum Channel），直接建立新討論串
             if (targetChannel.type === ChannelType.GuildForum) {
                 const appliedTags = [];
                 if (tagName && Array.isArray(targetChannel.availableTags)) {
@@ -81,79 +81,57 @@ module.exports = {
                     }
                 }
 
-                const threadTitle = (customThreadName || title).slice(0, 100);
-                const messagePayload = customThreadName && title !== customThreadName
-                    ? `**${title}**${content ? `\n${content}` : ''}`
-                    : (content || undefined);
-
                 const createdThread = await targetChannel.threads.create({
-                    name: threadTitle,
+                    name: title.slice(0, 100),
                     appliedTags: appliedTags.length > 0 ? appliedTags : undefined,
                     message: {
-                        content: messagePayload,
+                        content: content || undefined,
                         files
                     }
                 });
 
                 return await interaction.editReply({
-                    content: `✅ 已在 ${targetChannel} 建立討論串 ${createdThread} 囉喵！`
+                    content: `✅ 已成功在論壇頻道 ${targetChannel} 建立討論串 ${createdThread} 囉喵！`
                 });
             }
 
-            // 2. 一般文字頻道：若指定了 thread_name，尋找既有討論串；沒有則自動建立
-            if (targetChannel.type === ChannelType.GuildText) {
-                if (customThreadName) {
-                    const activeThreads = await targetChannel.threads.fetchActive().catch(() => null);
-                    let targetThread = activeThreads?.threads.find(
-                        t => t.name.toLowerCase() === customThreadName.toLowerCase()
-                    );
-
-                    if (!targetThread) {
-                        const archivedThreads = await targetChannel.threads.fetchArchived().catch(() => null);
-                        targetThread = archivedThreads?.threads.find(
-                            t => t.name.toLowerCase() === customThreadName.toLowerCase()
-                        );
-                    }
-
-                    let createdNew = false;
-                    if (!targetThread) {
-                        targetThread = await targetChannel.threads.create({
-                            name: customThreadName.slice(0, 100),
-                            autoArchiveDuration: 1440
-                        });
-                        createdNew = true;
-                    }
-
-                    const payloadText = content ? `**${title}**\n${content}` : `**${title}**`;
-                    await targetThread.send({
-                        content: payloadText,
-                        files
-                    });
-
-                    return await interaction.editReply({
-                        content: createdNew
-                            ? `✅ 頻道內原本沒有「${customThreadName}」討論串，已自動建立 ${targetThread} 並發布貼文囉喵！`
-                            : `✅ 已在既有討論串 ${targetThread} 中發布貼文囉喵！`
-                    });
-                }
-
-                // 未填寫 thread_name 時，直接在文字頻道發送
-                const payloadText = content ? `**${title}**\n${content}` : `**${title}**`;
+            // 情況 2：目標本身已經是討論串（Thread），直接發送訊息進去
+            if (targetChannel.isThread()) {
                 await targetChannel.send({
-                    content: payloadText,
+                    content: content || undefined,
                     files
                 });
 
                 return await interaction.editReply({
-                    content: `✅ 已在 ${targetChannel} 發布貼文囉喵！`
+                    content: `✅ 已將內容發送至討論串 ${targetChannel} 囉喵！`
                 });
             }
 
-            return await interaction.editReply({ content: '❌ 不支援的頻道類型喵！' });
+            // 情況 3：目標是一般文字頻道（沒有討論串），先發首則訊息再自動建立自訂名稱的討論串
+            if (targetChannel.type === ChannelType.GuildText) {
+                const starterMessage = await targetChannel.send({
+                    content: content || undefined,
+                    files
+                });
+
+                const createdThread = await starterMessage.startThread({
+                    name: title.slice(0, 100),
+                    autoArchiveDuration: 1440 // 24 小時無新訊息自動封存
+                });
+
+                return await interaction.editReply({
+                    content: `✅ 已在 ${targetChannel} 發送貼文並自動生成討論串 ${createdThread} 囉喵！`
+                });
+            }
+
+            return await interaction.editReply({
+                content: '❌ 不支援在此頻道類型建立討論串喵！'
+            });
+
         } catch (error) {
             try {
                 await interaction.editReply({
-                    content: '❌ 處理貼文或討論串時發生錯誤，請確認機器人權限與參數是否正確喵！'
+                    content: '❌ 建立討論串失敗，請確認機器人擁有「建立公開討論串」、「傳送檔案」權限，或檢查論壇是否強制要求選擇標籤喵！'
                 });
             } catch (e) { }
         }

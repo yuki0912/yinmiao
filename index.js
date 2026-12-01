@@ -27,7 +27,7 @@ const {
 
 // --- 1. 初始化 Express 與 MongoDB 連線 Promise ---
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT;
 const BOT_NAME = '銀喵 YinMiao';
 const isProduction = process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
 

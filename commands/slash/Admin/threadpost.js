@@ -7,7 +7,7 @@ const {
 module.exports = {
     category: 'Admin',
     data: new SlashCommandBuilder()
-        .setName('threadpost')
+        .setName('forumpost')
         .setDescription('📌 在論壇頻道建立新的討論串貼文')
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageThreads)
         .setDMPermission(false)
@@ -19,9 +19,9 @@ module.exports = {
         )
         .addStringOption(opt =>
             opt.setName('title')
-                .setDescription('討論串標題（最多 100 字）')
+                .setDescription('討論串標題（選填，留空將自動生成名稱）')
                 .setMaxLength(100)
-                .setRequired(true)
+                .setRequired(false)
         )
         .addAttachmentOption(opt =>
             opt.setName('image')
@@ -47,7 +47,7 @@ module.exports = {
             }
 
             const forumChannel = interaction.options.getChannel('forum', true);
-            const title = interaction.options.getString('title', true).trim();
+            const rawTitle = (interaction.options.getString('title') || '').trim();
             const rawContent = interaction.options.getString('content') || '';
             const content = rawContent.replace(/\\n/g, '\n').trim();
             const attachment = interaction.options.getAttachment('image');
@@ -64,6 +64,23 @@ module.exports = {
                 });
             }
 
+            // 若未提供標題，自動依序從「內文首行 → 圖片去副檔名 → 論壇名稱＋時間戳」生成標題
+            let finalTitle = rawTitle;
+            if (!finalTitle) {
+                if (content) {
+                    const firstLine = content.split('\n').map(l => l.trim()).find(Boolean) || '';
+                    finalTitle = firstLine.replace(/[*_~`#>]/g, '').trim();
+                } else if (attachment && attachment.name) {
+                    finalTitle = attachment.name.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ').trim();
+                }
+
+                if (!finalTitle) {
+                    const now = new Date();
+                    const stamp = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                    finalTitle = `${forumChannel.name} · ${stamp}`;
+                }
+            }
+
             // 比對論壇標籤（若有填寫）
             const appliedTags = [];
             if (tagName && Array.isArray(forumChannel.availableTags)) {
@@ -78,7 +95,7 @@ module.exports = {
             const files = attachment ? [attachment] : [];
 
             const createdThread = await forumChannel.threads.create({
-                name: title.slice(0, 100),
+                name: finalTitle.slice(0, 100),
                 appliedTags: appliedTags.length > 0 ? appliedTags : undefined,
                 message: {
                     content: content || undefined,

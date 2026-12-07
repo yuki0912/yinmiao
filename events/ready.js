@@ -3,9 +3,71 @@ const mongoose = require('mongoose');
 const PendingRole = require('../models/PendingRole');
 const GuildConfig = require('../models/GuildConfig'); // 引入設定模型
 const TempChannel = require('../models/TempChannel'); // 💡 引入動態語音資料模型
+const AutoPurge = require('../models/AutoPurge'); // 🧹 引入每週自動清理頻道模型
 const { initBirthdayScheduler } = require('../utils/birthdayScheduler'); // 🎂 新增：引入生日慶生排程器
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
+const PURGE_INTERVAL_MS = 60 * 60 * 1000; // 每 1 小時檢查一次
+
+async function runWeeklyAutoPurge(client) {
+    try {
+        const configs = await AutoPurge.find({});
+        if (!configs.length) return;
+
+        const now = Date.now();
+
+        for (const cfg of configs) {
+            try {
+                const guild = client.guilds.cache.get(cfg.guildId) || await client.guilds.fetch(cfg.guildId).catch(() => null);
+                if (!guild) continue;
+
+                // 保持資料庫中的 guildName 與伺服器最新名稱一致
+                if (cfg.guildName !== guild.name) {
+                    cfg.guildName = guild.name;
+                    await cfg.save().catch(() => null);
+                }
+
+                const channel = await guild.channels.fetch(cfg.channelId).catch(() => null);
+                if (!channel || !channel.isTextBased()) continue;
+
+                const days = Math.max(1, Number(cfg.days) || 7);
+                const cutoff = now - days * 24 * 60 * 60 * 1000;
+                const bulkCutoff = now - FOURTEEN_DAYS_MS + 60000;
+
+                let lastId = undefined;
+                let keepFetching = true;
+
+                while (keepFetching) {
+                    const fetched = await channel.messages.fetch({ limit: 100, before: lastId }).catch(() => null);
+                    if (!fetched || fetched.size === 0) break;
+
+                    lastId = fetched.last().id;
+                    if (fetched.size < 100) keepFetching = false;
+
+                    const expired = fetched.filter(msg => {
+                        if (cfg.ignorePinned && msg.pinned) return false;
+                        return msg.createdTimestamp < cutoff;
+                    });
+
+                    if (expired.size === 0) continue;
+
+                    const bulkDeletable = expired.filter(msg => msg.createdTimestamp > bulkCutoff);
+                    if (bulkDeletable.size > 0) {
+                        await channel.bulkDelete(bulkDeletable, true).catch(() => null);
+                    }
+
+                    const tooOld = expired.filter(msg => msg.createdTimestamp <= bulkCutoff);
+                    for (const msg of tooOld.values()) {
+                        await msg.delete().catch(() => null);
+                        await sleep(250);
+                    }
+                }
+            } catch (e) { }
+        }
+    } catch (err) { }
+}
 
 module.exports = {
     name: Events.ClientReady,
@@ -51,7 +113,7 @@ module.exports = {
         try {
             console.log(`[掃描] 開始掃描 Discord 反應補償...`);
             const configs = await GuildConfig.find({ rulesMessageId: { $ne: null }, rulesRoleId: { $ne: null } });
-            
+
             for (const config of configs) {
                 const guild = client.guilds.cache.get(config.guildId) || await client.guilds.fetch(config.guildId).catch(() => null);
                 if (!guild) continue;
@@ -60,11 +122,11 @@ module.exports = {
                 if (!channel) continue;
 
                 const message = await channel.messages.fetch(config.rulesMessageId).catch(() => null);
-                
+
                 if (message && message.reactions && message.reactions.cache) {
                     const targetEmoji = (config.rulesEmoji && config.rulesEmoji.trim().replace(/\uFE0F/g, '')) || '✅';
                     const reaction = message.reactions.cache.find(r => r.emoji.name && r.emoji.name.replace(/\uFE0F/g, '') === targetEmoji);
-                    
+
                     if (reaction) {
                         const role = await guild.roles.fetch(config.rulesRoleId).catch(() => null);
                         if (role) {
@@ -82,7 +144,7 @@ module.exports = {
                                 }
 
                                 for (const [id, user] of users) {
-                                    lastUserId = id; 
+                                    lastUserId = id;
                                     if (user.bot) continue;
 
                                     const member = await guild.members.fetch(id).catch(() => null);
@@ -107,7 +169,7 @@ module.exports = {
         try {
             console.log(`[清理] 開始掃描動態語音幽靈房... 🧹`);
             const dbChannels = await TempChannel.find({});
-            
+
             for (const doc of dbChannels) {
                 const guild = client.guilds.cache.get(doc.guildId) || await client.guilds.fetch(doc.guildId).catch(() => null);
                 if (!guild) {
@@ -116,7 +178,7 @@ module.exports = {
                 }
 
                 const channel = await guild.channels.fetch(doc.channelId).catch(() => null);
-                
+
                 if (!channel || channel.members.size === 0) {
                     if (channel) {
                         await channel.delete().catch(() => null);
@@ -137,7 +199,15 @@ module.exports = {
             console.error('[錯誤] 啟動生日定時排程失敗:', err.message);
         }
 
-        // --- 5. 動態狀態輪換 ---
+        // --- 5. 啟動每週自動清理頻道舊訊息排程 (🧹 新增整合) ---
+        try {
+            runWeeklyAutoPurge(client);
+            setInterval(() => runWeeklyAutoPurge(client), PURGE_INTERVAL_MS);
+        } catch (err) {
+            console.error('[錯誤] 啟動每週自動清理排程失敗:', err.message);
+        }
+
+        // --- 6. 動態狀態輪換 ---
         const updateStatus = () => {
             const prefix = process.env.PREFIX || 's!';
             const statusPool = [

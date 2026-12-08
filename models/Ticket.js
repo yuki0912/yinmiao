@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const ticketSchema = new mongoose.Schema({
     guildId: { type: String, required: true, unique: true, index: true },
+    guildName: { type: String, required: true, default: '' },
     channelId: { type: String, default: null },
     messageId: { type: String, default: null },
     title: { type: String, default: '📩 聯絡支援 / 建立工單' },

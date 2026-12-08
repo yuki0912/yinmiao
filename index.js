@@ -230,6 +230,11 @@ async function syncTicketMessage(guildId) {
         const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId).catch(() => null);
         if (!guild) return;
 
+        if (guild.name && panel.guildName !== guild.name) {
+            panel.guildName = guild.name;
+            await panel.save().catch(() => null);
+        }
+
         const channel = await guild.channels.fetch(panel.channelId).catch(() => null);
         if (!channel || !channel.isTextBased()) return;
 
@@ -629,11 +634,16 @@ app.post('/api/save-config', async (req, res) => {
 
         if (isTicketForm) {
             const existingPanel = await Ticket.findOne({ guildId });
+            const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId).catch(() => null);
+            const sessionGuild = req.session.guilds?.find(g => g.id === guildId);
+            const resolvedGuildName = guild?.name || sessionGuild?.name || existingPanel?.guildName || guildId;
+
             const nextChannelId = rawData.ticketChannelId !== undefined
                 ? (rawData.ticketChannelId === '' ? null : rawData.ticketChannelId)
                 : existingPanel?.channelId ?? null;
 
             const panelUpdate = {
+                guildName: resolvedGuildName,
                 channelId: nextChannelId,
                 title: rawData.ticketTitle !== undefined
                     ? (rawData.ticketTitle === '' ? '📩 聯絡支援 / 建立工單' : rawData.ticketTitle)

@@ -7,7 +7,7 @@ const {
     PermissionFlagsBits,
     ChannelType
 } = require('discord.js');
-const GuildConfig = require('../../../models/GuildConfig');
+const Ticket = require('../../../models/Ticket');
 
 module.exports = {
     category: "Admin",
@@ -16,7 +16,7 @@ module.exports = {
         .setDescription('發送工單建立訊息（管理員專用）')
         .addChannelOption(option =>
             option.setName('channel')
-                .setDescription('請選擇要發送工單訊息的目標頻道（選填，預設為後台設定或當前頻道）')
+                .setDescription('請選擇要發送工單訊息的目標頻道（選填，預設為已存設定或當前頻道）')
                 .addChannelTypes(ChannelType.GuildText)
                 .setRequired(false)
         )
@@ -49,26 +49,29 @@ module.exports = {
     isNew: true,
 
     async execute(interaction) {
+        if (!interaction.guild) {
+            return await interaction.reply({
+                content: '❌ 此指令只能在 Discord 伺服器內使用喵！',
+                ephemeral: true
+            });
+        }
+
         const guildId = interaction.guild.id;
 
-        // 1. 取得玩家輸入的自訂選項
         const inputTitle = interaction.options.getString('title');
         const inputDescription = interaction.options.getString('description')?.replace(/\\n/g, '\n');
         const inputFooter = interaction.options.getString('footer');
         const inputColor = interaction.options.getString('color');
         const inputButtonLabel = interaction.options.getString('button_label');
 
-        // 2. 從資料庫撈取既有設定
-        let config = await GuildConfig.findOne({ guildId });
+        let panel = await Ticket.findOne({ guildId });
 
-        // 3. 計算最終顯示的文字內容（優先度：指令輸入 > DB既有設定 > 系統預設）
-        const embedTitle = inputTitle || config?.ticketTitle || '📩 聯絡支援 / 建立工單';
-        const embedDescription = inputDescription || config?.ticketDescription || '如果你需要管理員協助、舉報玩家或提出建議，請點擊下方按鈕喵！\n\n點擊後，銀喵會為你開一個專屬的私密頻道。';
-        const embedFooter = inputFooter || config?.ticketFooter || '銀喵 YinMiao 工單系統';
-        const embedColor = inputColor || config?.ticketColor || '#FFC8DD';
-        const buttonLabel = inputButtonLabel || config?.ticketButtonLabel || '建立工單';
+        const embedTitle = inputTitle || panel?.title || '📩 聯絡支援 / 建立工單';
+        const embedDescription = inputDescription || panel?.description || '如果你需要管理員協助、舉報玩家或提出建議，請點擊下方按鈕喵！\n\n點擊後，銀喵會為你開一個專屬的私密頻道。';
+        const embedFooter = inputFooter || panel?.footer || '銀喵 YinMiao 工單系統';
+        let embedColor = inputColor || panel?.color || '#FFC8DD';
+        const buttonLabel = inputButtonLabel || panel?.buttonLabel || '建立工單';
 
-        // 4. 組裝動態 Embed 卡片與按鈕
         const embed = new EmbedBuilder()
             .setTitle(embedTitle)
             .setDescription(embedDescription)
@@ -78,11 +81,11 @@ module.exports = {
                 iconURL: interaction.client.user.displayAvatarURL()
             });
 
-        // 驗證並設定色號 (防止無效 Hex 顏色導致崩潰)
         try {
             embed.setColor(embedColor);
         } catch {
-            embed.setColor('#FFC8DD');
+            embedColor = '#FFC8DD';
+            embed.setColor(embedColor);
         }
 
         const row = new ActionRowBuilder().addComponents(
@@ -93,48 +96,42 @@ module.exports = {
                 .setStyle(ButtonStyle.Primary)
         );
 
-        // 5. 判斷要發送的目標頻道
         const chosenChannel = interaction.options.getChannel('channel');
         let targetChannel = chosenChannel || interaction.channel;
 
-        if (!chosenChannel && config?.ticketChannelId) {
-            const fetchChannel = await interaction.guild.channels.fetch(config.ticketChannelId).catch(() => null);
+        if (!chosenChannel && panel?.channelId) {
+            const fetchChannel = await interaction.guild.channels.fetch(panel.channelId).catch(() => null);
             if (fetchChannel && fetchChannel.isTextBased()) {
                 targetChannel = fetchChannel;
             }
         }
 
-        // 6. 安全發送卡片並將最新設定同步儲存至資料庫
         try {
             const sentMessage = await targetChannel.send({ embeds: [embed], components: [row] });
 
-            // 如果資料庫尚無設定檔，建立一份新的
-            if (!config) {
-                config = new GuildConfig({ guildId });
+            if (!panel) {
+                panel = new TicketPanel({ guildId });
             }
 
-            // 同步最新修改的文字與訊息綁定至 DB
-            config.ticketTitle = embedTitle;
-            config.ticketDescription = embedDescription;
-            config.ticketFooter = embedFooter;
-            config.ticketColor = embedColor;
-            config.ticketButtonLabel = buttonLabel;
-            config.ticketChannelId = targetChannel.id;
-            config.ticketMessageId = sentMessage.id;
+            panel.title = embedTitle;
+            panel.description = embedDescription;
+            panel.footer = embedFooter;
+            panel.color = embedColor;
+            panel.buttonLabel = buttonLabel;
+            panel.channelId = targetChannel.id;
+            panel.messageId = sentMessage.id;
 
-            await config.save();
+            await panel.save();
 
-            // 7. 私密成功回覆
             await interaction.reply({
-                content: `✨ **喵！工單面板發送成功！**\n📢 投放目標頻道：<#${targetChannel.id}>\n🏷️ 卡片標題：\`${embedTitle}\`\n🎨 主題色彩：\`${embedColor}\`\n\n*(💡 提示：銀喵已將這些自訂設定同步儲存至資料庫！之後在網頁修改也能自動連動唷！)*`,
+                content: `✨ **喵！工單面板發送成功！**\n📢 投放目標頻道：<#${targetChannel.id}>\n🏷️ 卡片標題：\`${embedTitle}\`\n🎨 主題色彩：\`${embedColor}\``,
                 ephemeral: true
             });
         } catch (error) {
-            console.error("發送工單卡片失敗喵：", error);
             await interaction.reply({
                 content: `❌ 哇西了！銀喵沒辦法把工單卡片發送到 <#${targetChannel.id}> 喵！請檢查銀喵在該頻道是否有「觀看頻道」和「發送訊息」的權限唷！`,
                 ephemeral: true
-            });
+            }).catch(() => null);
         }
     }
 };

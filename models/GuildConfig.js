@@ -50,17 +50,6 @@ const GuildConfigSchema = new mongoose.Schema({
     embedImage: { type: String, default: "" },
     embedFooterText: { type: String, default: "" },
     embedFooterIcon: { type: String, default: "" },
-
-    // ==========================================
-    // 🎫 工單系統
-    // ==========================================
-    ticketChannelId: { type: String, default: null },
-    ticketMessageId: { type: String, default: "" },
-    ticketTitle: { type: String, default: "" },
-    ticketDescription: { type: String, default: "" },
-    ticketFooter: { type: String, default: "" },
-    ticketColor: { type: String, default: "#FFC8DD" },
-
     // ==========================================
     // 🚪 繁星留守/離開系統
     // ==========================================

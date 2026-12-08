@@ -1,6 +1,5 @@
 const { Events } = require('discord.js');
 const ReactionRole = require('../models/ReactionRole');
-const PendingRole = require('../models/PendingRole'); // 🚩 引入補發模型
 require('colors');
 
 module.exports = {

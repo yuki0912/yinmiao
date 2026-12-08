@@ -1,6 +1,5 @@
 const { Events } = require('discord.js');
 const ReactionRole = require('../models/ReactionRole');
-const PendingRole = require('../models/PendingRole');
 require('colors');
 
 module.exports = {

@@ -58,6 +58,7 @@ client.prefixCommands = new Collection();
 
 // 引入 MongoDB Models
 const GuildConfig = require('./models/GuildConfig');
+const Ticket = require('./models/Ticket');
 const PendingRole = require('./models/PendingRole');
 const ReactionRole = require('./models/ReactionRole');
 
@@ -226,8 +227,19 @@ async function syncTicketMessage(guildId) {
         const config = await GuildConfig.findOne({ guildId });
         if (!config || !config.ticketChannelId || !config.ticketMessageId) return;
 
+        // 同步檢查該伺服器在 Ticket 模型中的工單紀錄，若頻道已不存在則標記為 closed
+        const openTickets = await Ticket.find({ guildId, status: 'open' }).catch(() => []);
+
         const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId).catch(() => null);
         if (!guild) return;
+
+        for (const ticketDoc of openTickets) {
+            const existingTicketChannel = guild.channels.cache.get(ticketDoc.channelId)
+                || await guild.channels.fetch(ticketDoc.channelId).catch(() => null);
+            if (!existingTicketChannel) {
+                await Ticket.updateOne({ _id: ticketDoc._id }, { $set: { status: 'closed' } }).catch(() => null);
+            }
+        }
 
         const channel = await guild.channels.fetch(config.ticketChannelId).catch(() => null);
         if (!channel || !channel.isTextBased()) return;

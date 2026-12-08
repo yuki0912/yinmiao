@@ -14,4 +14,4 @@ const ticketSchema = new mongoose.Schema({
     buttonLabel: { type: String, default: '建立工單' }
 }, { timestamps: true });
 
-module.exports = mongoose.model('Ticket', ticketSchema);
+module.exports = mongoose.models.Ticket || mongoose.model('Ticket', ticketSchema);

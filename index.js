@@ -58,6 +58,7 @@ client.prefixCommands = new Collection();
 
 // 引入 MongoDB Models
 const GuildConfig = require('./models/GuildConfig');
+const Ticket = require('./models/Ticket');
 const PendingRole = require('./models/PendingRole');
 const ReactionRole = require('./models/ReactionRole');
 
@@ -223,25 +224,25 @@ async function syncRulesMessage(guildId) {
 
 async function syncTicketMessage(guildId) {
     try {
-        const config = await GuildConfig.findOne({ guildId });
-        if (!config || !config.ticketChannelId) return;
+        const panel = await Ticket.findOne({ guildId });
+        if (!panel || !panel.channelId) return;
 
         const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch(guildId).catch(() => null);
         if (!guild) return;
 
-        const channel = await guild.channels.fetch(config.ticketChannelId).catch(() => null);
+        const channel = await guild.channels.fetch(panel.channelId).catch(() => null);
         if (!channel || !channel.isTextBased()) return;
 
         const botAvatar = client.user ? client.user.displayAvatarURL() : 'https://cdnjs.cloudflare.com/ajax/libs/twemoji/14.0.2/512x512/1f431.png';
 
         const embed = new EmbedBuilder()
-            .setTitle(config.ticketTitle || '📩 聯絡支援 / 建立工單')
-            .setDescription(config.ticketDescription || '請點擊下方按鈕建立工單')
+            .setTitle(panel.title || '📩 聯絡支援 / 建立工單')
+            .setDescription(panel.description || '請點擊下方按鈕建立工單')
             .setThumbnail(botAvatar)
-            .setFooter({ text: config.ticketFooter || '銀喵 YinMiao 工單系統', iconURL: botAvatar });
+            .setFooter({ text: panel.footer || '銀喵 YinMiao 工單系統', iconURL: botAvatar });
 
         try {
-            embed.setColor(config.ticketColor || '#FFC8DD');
+            embed.setColor(panel.color || '#FFC8DD');
         } catch {
             embed.setColor('#FFC8DD');
         }
@@ -249,14 +250,14 @@ async function syncTicketMessage(guildId) {
         const row = new ActionRowBuilder().addComponents(
             new ButtonBuilder()
                 .setCustomId('create_ticket')
-                .setLabel('建立工單')
+                .setLabel(panel.buttonLabel || '建立工單')
                 .setEmoji('🎫')
                 .setStyle(ButtonStyle.Primary)
         );
 
         let targetMsg = null;
-        if (config.ticketMessageId) {
-            targetMsg = await channel.messages.fetch(config.ticketMessageId).catch(() => null);
+        if (panel.messageId) {
+            targetMsg = await channel.messages.fetch(panel.messageId).catch(() => null);
         }
 
         if (targetMsg && targetMsg.author.id === client.user.id) {
@@ -264,8 +265,8 @@ async function syncTicketMessage(guildId) {
         } else {
             const sentMsg = await channel.send({ embeds: [embed], components: [row] }).catch(() => null);
             if (sentMsg) {
-                config.ticketMessageId = sentMsg.id;
-                await config.save().catch(() => null);
+                panel.messageId = sentMsg.id;
+                await panel.save().catch(() => null);
             }
         }
     } catch (err) {
@@ -411,8 +412,27 @@ app.get('/manage/:guildId/ticket', checkAuth, async (req, res) => {
     if (!guild) return res.send("請先邀請銀喵喵！");
     const fetchedChannels = await guild.channels.fetch().catch(() => new Collection());
     const channels = fetchedChannels.filter(c => c && c.type === ChannelType.GuildText).map(c => ({ id: c.id, name: c.name }));
-    let config = await GuildConfig.findOne({ guildId }) || await GuildConfig.create({ guildId });
-    res.render('ticket', { pageTitle: '工單系統設定', botName: BOT_NAME, user: req.session.user, guildId, guildName: guild.name, channels, config });
+
+    const panel = await Ticket.findOne({ guildId });
+
+    const ticketViewConfig = {
+        ticketChannelId: panel?.channelId ?? '',
+        ticketMessageId: panel?.messageId ?? '',
+        ticketTitle: panel?.title ?? '',
+        ticketDescription: panel?.description ?? '',
+        ticketFooter: panel?.footer ?? '',
+        ticketColor: panel?.color ?? '#FFC8DD'
+    };
+
+    res.render('ticket', {
+        pageTitle: '工單系統設定',
+        botName: BOT_NAME,
+        user: req.session.user,
+        guildId,
+        guildName: guild.name,
+        channels,
+        config: ticketViewConfig
+    });
 });
 
 app.get('/manage/:guildId/reaction-role', checkAuth, async (req, res) => {
@@ -608,21 +628,38 @@ app.post('/api/save-config', async (req, res) => {
         }
 
         if (isTicketForm) {
-            const existingConfig = await GuildConfig.findOne({ guildId });
+            const existingPanel = await Ticket.findOne({ guildId });
+            const nextChannelId = rawData.ticketChannelId !== undefined
+                ? (rawData.ticketChannelId === '' ? null : rawData.ticketChannelId)
+                : existingPanel?.channelId ?? null;
 
-            ticketKeys.forEach(key => {
-                if (rawData[key] !== undefined) {
-                    updateData[key] = rawData[key] === '' ? null : rawData[key];
-                }
-            });
+            const panelUpdate = {
+                channelId: nextChannelId,
+                title: rawData.ticketTitle !== undefined
+                    ? (rawData.ticketTitle === '' ? '📩 聯絡支援 / 建立工單' : rawData.ticketTitle)
+                    : (existingPanel?.title || '📩 聯絡支援 / 建立工單'),
+                description: rawData.ticketDescription !== undefined
+                    ? (rawData.ticketDescription === '' ? '如果你需要管理員協助、舉報玩家或提出建議，請點擊下方按鈕喵！\n\n點擊後，銀喵會為你開一個專屬的私密頻道。' : rawData.ticketDescription)
+                    : (existingPanel?.description || '如果你需要管理員協助、舉報玩家或提出建議，請點擊下方按鈕喵！\n\n點擊後，銀喵會為你開一個專屬的私密頻道。'),
+                footer: rawData.ticketFooter !== undefined
+                    ? (rawData.ticketFooter === '' ? '銀喵 YinMiao 工單系統' : rawData.ticketFooter)
+                    : (existingPanel?.footer || '銀喵 YinMiao 工單系統'),
+                color: rawData.ticketColor !== undefined
+                    ? (rawData.ticketColor === '' ? '#FFC8DD' : rawData.ticketColor)
+                    : (existingPanel?.color || '#FFC8DD')
+            };
 
-            if (
-                rawData.ticketChannelId !== undefined
-                && existingConfig
-                && existingConfig.ticketChannelId !== (rawData.ticketChannelId || null)
-            ) {
-                updateData.ticketMessageId = null;
+            if (existingPanel && existingPanel.channelId !== nextChannelId) {
+                panelUpdate.messageId = null;
+            } else if (rawData.ticketMessageId !== undefined) {
+                panelUpdate.messageId = rawData.ticketMessageId === '' ? null : rawData.ticketMessageId;
             }
+
+            await Ticket.findOneAndUpdate(
+                { guildId },
+                { $set: panelUpdate },
+                { upsert: true, new: true }
+            );
         }
 
         if (isVoiceForm) {
@@ -635,13 +672,17 @@ app.post('/api/save-config', async (req, res) => {
             updateData.voiceSettings = finalVoiceSettings;
         }
 
-        if (Object.keys(updateData).length === 0) return res.json({ status: 'success', message: '沒有變更。' });
+        if (!isTicketForm && Object.keys(updateData).length === 0) {
+            return res.json({ status: 'success', message: '沒有變更。' });
+        }
 
-        await GuildConfig.findOneAndUpdate(
-            { guildId },
-            { $set: updateData, $unset: { voiceGeneratorId: 1, voiceNameTemplate: 1, voiceUserLimit: 1 } },
-            { upsert: true, new: true }
-        );
+        if (Object.keys(updateData).length > 0) {
+            await GuildConfig.findOneAndUpdate(
+                { guildId },
+                { $set: updateData, $unset: { voiceGeneratorId: 1, voiceNameTemplate: 1, voiceUserLimit: 1 } },
+                { upsert: true, new: true }
+            );
+        }
 
         if (isRulesForm) await syncRulesMessage(guildId);
         if (isTicketForm) await syncTicketMessage(guildId);

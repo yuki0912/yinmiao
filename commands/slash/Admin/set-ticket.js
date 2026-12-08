@@ -5,7 +5,8 @@ const {
     ButtonBuilder,
     ButtonStyle,
     PermissionFlagsBits,
-    ChannelType
+    ChannelType,
+    MessageFlags
 } = require('discord.js');
 const Ticket = require('../../../models/Ticket');
 
@@ -52,11 +53,12 @@ module.exports = {
         if (!interaction.guild) {
             return await interaction.reply({
                 content: '❌ 此指令只能在 Discord 伺服器內使用喵！',
-                ephemeral: true
+                flags: [MessageFlags.Ephemeral]
             });
         }
 
         const guildId = interaction.guild.id;
+        const guildName = interaction.guild.name || guildId;
 
         const inputTitle = interaction.options.getString('title');
         const inputDescription = interaction.options.getString('description')?.replace(/\\n/g, '\n');
@@ -110,9 +112,10 @@ module.exports = {
             const sentMessage = await targetChannel.send({ embeds: [embed], components: [row] });
 
             if (!panel) {
-                panel = new TicketPanel({ guildId });
+                panel = new Ticket({ guildId, guildName });
             }
 
+            panel.guildName = guildName;
             panel.title = embedTitle;
             panel.description = embedDescription;
             panel.footer = embedFooter;
@@ -125,12 +128,12 @@ module.exports = {
 
             await interaction.reply({
                 content: `✨ **喵！工單面板發送成功！**\n📢 投放目標頻道：<#${targetChannel.id}>\n🏷️ 卡片標題：\`${embedTitle}\`\n🎨 主題色彩：\`${embedColor}\``,
-                ephemeral: true
+                flags: [MessageFlags.Ephemeral]
             });
         } catch (error) {
             await interaction.reply({
                 content: `❌ 哇西了！銀喵沒辦法把工單卡片發送到 <#${targetChannel.id}> 喵！請檢查銀喵在該頻道是否有「觀看頻道」和「發送訊息」的權限唷！`,
-                ephemeral: true
+                flags: [MessageFlags.Ephemeral]
             }).catch(() => null);
         }
     }

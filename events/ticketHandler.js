@@ -8,7 +8,7 @@ const {
     ButtonStyle,
     MessageFlags
 } = require('discord.js');
-const Ticket = require('../models/Ticket');
+const TicketSession = require('../models/TicketSession');
 
 function sanitizeChannelName(username) {
     const cleaned = String(username || 'user')
@@ -32,7 +32,7 @@ module.exports = {
             await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
 
             try {
-                const existingTicket = await Ticket.findOne({
+                const existingTicket = await TicketSession.findOne({
                     guildId: guild.id,
                     userId: user.id,
                     status: 'open'
@@ -48,7 +48,7 @@ module.exports = {
                         });
                     }
 
-                    await Ticket.updateOne({ _id: existingTicket._id }, { $set: { status: 'closed' } });
+                    await TicketSession.updateOne({ _id: existingTicket._id }, { $set: { status: 'closed' } });
                 }
 
                 const adminRoles = guild.roles.cache.filter(role =>
@@ -96,7 +96,7 @@ module.exports = {
                     permissionOverwrites: overwrites,
                 });
 
-                await Ticket.create({
+                await TicketSession.create({
                     guildId: guild.id,
                     channelId: ticketChannel.id,
                     userId: user.id,
@@ -116,8 +116,6 @@ module.exports = {
                         .setEmoji('🔒')
                         .setStyle(ButtonStyle.Danger)
                 );
-
-                const adminMention = adminRoles.first() ? `<@&${adminRoles.first().id}>` : '';
 
                 await ticketChannel.send({
                     content: `${user} 歡迎喵！`,
@@ -140,7 +138,7 @@ module.exports = {
             await interaction.reply('🔒 此頻道將在 5 秒後關閉並刪除喵...');
 
             if (channel) {
-                await Ticket.updateOne(
+                await TicketSession.updateOne(
                     { guildId: guild.id, channelId: channel.id },
                     { $set: { status: 'closed' } }
                 ).catch(() => null);

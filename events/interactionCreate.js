@@ -12,7 +12,6 @@ const {
     ChannelType
 } = require('discord.js');
 const GuildConfig = require('../models/GuildConfig');
-const Ticket = require('../models/Ticket');
 
 function sanitizeChannelName(username) {
     const cleaned = String(username || 'user')
@@ -238,25 +237,6 @@ module.exports = {
                 await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
 
                 try {
-                    const existingTicket = await Ticket.findOne({
-                        guildId: guild.id,
-                        userId: user.id,
-                        status: 'open'
-                    });
-
-                    if (existingTicket) {
-                        const existingChannel = guild.channels.cache.get(existingTicket.channelId)
-                            || await guild.channels.fetch(existingTicket.channelId).catch(() => null);
-
-                        if (existingChannel) {
-                            return interaction.editReply({
-                                content: `你已經有一個開啟中的工單了喵：${existingChannel}`
-                            });
-                        }
-
-                        await Ticket.updateOne({ _id: existingTicket._id }, { $set: { status: 'closed' } });
-                    }
-
                     const adminRoles = guild.roles.cache.filter(role =>
                         role.permissions.has(PermissionFlagsBits.Administrator)
                     );
@@ -302,13 +282,6 @@ module.exports = {
                         permissionOverwrites: overwrites,
                     });
 
-                    await Ticket.create({
-                        guildId: guild.id,
-                        channelId: ticketChannel.id,
-                        userId: user.id,
-                        status: 'open'
-                    });
-
                     const welcomeEmbed = new EmbedBuilder()
                         .setTitle('🎫 工單已建立')
                         .setDescription(`你好 ${user}，請在此說明你的問題。\n管理員會盡快趕來處理喵！`)
@@ -347,11 +320,6 @@ module.exports = {
                 await interaction.reply('🔒 此頻道將在 5 秒後關閉並刪除喵...');
 
                 if (guild && channel) {
-                    await Ticket.updateOne(
-                        { guildId: guild.id, channelId: channel.id },
-                        { $set: { status: 'closed' } }
-                    ).catch(() => null);
-
                     setTimeout(() => {
                         channel.delete().catch(() => { });
                     }, 5000);

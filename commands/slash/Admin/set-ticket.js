@@ -14,10 +14,10 @@ module.exports = {
     category: "Admin",
     data: new SlashCommandBuilder()
         .setName('set-ticket')
-        .setDescription('發送工單建立訊息（管理員專用）')
+        .setDescription('設定並記錄工單頻道（管理員專用）')
         .addChannelOption(option =>
             option.setName('channel')
-                .setDescription('請選擇要發送工單訊息的目標頻道（選填，預設為已存設定或當前頻道）')
+                .setDescription('請選擇要記錄的工單頻道（選填，預設為已存設定或當前頻道）')
                 .addChannelTypes(ChannelType.GuildText)
                 .setRequired(false)
         )
@@ -127,7 +127,7 @@ module.exports = {
             await panel.save();
 
             await interaction.reply({
-                content: `✨ **喵！工單面板發送成功！**\n📢 投放目標頻道：<#${targetChannel.id}>\n🏷️ 卡片標題：\`${embedTitle}\`\n🎨 主題色彩：\`${embedColor}\``,
+                content: `✨ **喵！已記錄工單頻道並發送訊息！**\n📢 記錄頻道：<#${targetChannel.id}>\n🏷️ 卡片標題：\`${embedTitle}\`\n🎨 主題色彩：\`${embedColor}\``,
                 flags: [MessageFlags.Ephemeral]
             });
         } catch (error) {
